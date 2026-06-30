@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bank Statement Fetcher</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161922; --border:#262b38; --text:#e8eaf0;
+    --muted:#9aa1b2; --accent:#6c8cff; --accent2:#3ddc97; --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:var(--bg); color:var(--text); padding:32px 16px;
+  }
+  .wrap{max-width:680px; margin:0 auto;}
+  h1{font-size:22px; margin:0 0 4px;}
+  p.sub{color:var(--muted); margin:0 0 24px; font-size:14px;}
+  .card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:20px; margin-bottom:16px;
+  }
+  .card h2{font-size:14px; margin:0 0 12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em;}
+  label{display:block; font-size:13px; margin-bottom:6px; color:var(--muted);}
+  input[type=text]{
+    width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--border);
+    background:#0d0f15; color:var(--text); font-size:14px; margin-bottom:14px;
+  }
+  input[type=text]:focus{outline:none; border-color:var(--accent);}
+  button{
+    appearance:none; border:none; border-radius:8px; padding:10px 16px; font-size:14px;
+    font-weight:600; cursor:pointer; transition:opacity .15s;
+  }
+  button:disabled{opacity:.4; cursor:not-allowed;}
+  .btn-primary{background:var(--accent); color:#fff;}
+  .btn-secondary{background:transparent; color:var(--text); border:1px solid var(--border);}
+  .btn-danger{background:transparent; color:var(--danger); border:1px solid var(--danger);}
+  .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+  .status{
+    font-size:13px; padding:10px 12px; border-radius:8px; margin-top:12px;
+    background:#0d0f15; border:1px solid var(--border); color:var(--muted);
+    white-space:pre-wrap; max-height:220px; overflow-y:auto;
+  }
+  .pill{
+    display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 10px;
+    border-radius:999px; background:#0d0f15; border:1px solid var(--border); color:var(--muted);
+  }
+  .dot{width:7px; height:7px; border-radius:50%; background:var(--danger);}
+  .dot.on{background:var(--accent2);}
+  .file-list{margin-top:10px;}
+  .file-item{
+    display:flex; justify-content:space-between; align-items:center; padding:8px 10px;
+    border:1px solid var(--border); border-radius:8px; margin-bottom:6px; font-size:13px;
+  }
+  .file-item .name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right:10px;}
+  .badge{font-size:11px; padding:2px 8px; border-radius:999px; flex-shrink:0;}
+  .badge.ok{background:rgba(61,220,151,.15); color:var(--accent2);}
+  .badge.err{background:rgba(255,107,107,.15); color:var(--danger);}
+  .badge.pending{background:rgba(108,140,255,.15); color:var(--accent);}
+  details{margin-top:6px;}
+  details summary{cursor:pointer; font-size:13px; color:var(--accent); margin-bottom:8px;}
+  code{background:#0d0f15; padding:1px 5px; border-radius:4px; font-size:12px;}
+  a{color:var(--accent);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bank Statement Fetcher</h1>
+  <p class="sub">Pulls statement emails straight from your Gmail and saves the attachments into a Drive folder. Runs entirely in your browser with your own Google credentials — this never goes through Claude.</p>
+
+  <div class="card" id="setupCard">
+    <h2>1. One-time setup</h2>
+    <label>Google OAuth Client ID</label>
+    <input type="text" id="clientId" placeholder="xxxxxxxxxx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com">
+    <div class="row">
+      <button class="btn-secondary" id="saveClientId">Save Client ID</button>
+      <details>
+        <summary>How do I get a Client ID? (~5 min, free)</summary>
+        <div class="status" style="margin-top:0">
+1. Go to console.cloud.google.com → create a new project (any name).
+2. APIs & Services → Library → enable "Gmail API" and "Google Drive API".
+3. APIs & Services → OAuth consent screen → External → fill app name + your email → add yourself as a Test User.
+4. APIs & Services → Credentials → Create Credentials → OAuth client ID → Application type: Web application.
+5. Under "Authorized JavaScript origins" add the URL this page is opened from (if you save this file locally and open it via file://, instead upload it somewhere like GitHub Pages, or run it via a local server e.g. "python3 -m http.server" and add http://localhost:8000).
+6. Copy the generated Client ID and paste it above.
+
+The Client ID is not secret — it's safe to store in this file. Only you can authorize access, via the Google sign-in popup.
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Connect</h2>
+    <div class="row">
+      <span class="pill"><span class="dot" id="authDot"></span><span id="authText">Not connected</span></span>
+      <button class="btn-primary" id="signInBtn" disabled>Sign in with Google</button>
+      <button class="btn-secondary" id="signOutBtn" style="display:none">Sign out</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Search & save</h2>
+    <label>Subject keyword to search for</label>
+    <input type="text" id="keyword" placeholder="e.g. statement" value="statement">
+    <label>Drive folder name (created automatically if it doesn't exist)</label>
+    <input type="text" id="folderName" placeholder="e.g. Bank Statements" value="Bank Statements">
+    <label>Max emails to scan</label>
+    <input type="text" id="maxResults" placeholder="20" value="20">
+    <div class="row">
+      <button class="btn-primary" id="runBtn" disabled>Fetch & Save Statements</button>
+    </div>
+    <div class="status" id="status">Idle.</div>
+    <div class="file-list" id="fileList"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let tokenClient, accessToken = null;
+
+const SCOPES = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.file";
+
+// ---- Client ID persistence (in-memory only per session, no localStorage per artifact rules) ----
+let savedClientId = "";
+$('saveClientId').onclick = () => {
+  const cid = $('clientId').value.trim();
+  if (!cid) { log("Please paste a Client ID first."); return; }
+  savedClientId = cid;
+  initTokenClient();
+  log("Client ID saved for this session. You can now sign in.");
+};
+
+function initTokenClient(){
+  if (!window.google || !savedClientId) return;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: savedClientId,
+    scope: SCOPES,
+    callback: (resp) => {
+      if (resp.error) { log("Sign-in error: " + resp.error); return; }
+      accessToken = resp.access_token;
+      setConnected(true);
+      log("Signed in. Ready to fetch statements.");
+    }
+  });
+  $('signInBtn').disabled = false;
+}
+
+window.addEventListener('load', () => {
+  // Try init shortly after GIS script loads
+  const t = setInterval(() => {
+    if (window.google && window.google.accounts) { clearInterval(t); }
+  }, 200);
+});
+
+$('signInBtn').onclick = () => {
+  if (!tokenClient) { log("Save a valid Client ID first."); return; }
+  tokenClient.requestAccessToken();
+};
+
+$('signOutBtn').onclick = () => {
+  if (accessToken) {
+    google.accounts.oauth2.revoke(accessToken, () => {});
+  }
+  accessToken = null;
+  setConnected(false);
+  log("Signed out.");
+};
+
+function setConnected(on){
+  $('authDot').className = 'dot' + (on ? ' on' : '');
+  $('authText').textContent = on ? 'Connected to Google' : 'Not connected';
+  $('signInBtn').style.display = on ? 'none' : 'inline-block';
+  $('signOutBtn').style.display = on ? 'inline-block' : 'none';
+  $('runBtn').disabled = !on;
+}
+
+function log(msg){
+  const el = $('status');
+  el.textContent += "\n" + msg;
+  el.scrollTop = el.scrollHeight;
+}
+function logReset(msg){ $('status').textContent = msg; }
+
+function addFileRow(name, status){
+  const row = document.createElement('div');
+  row.className = 'file-item';
+  row.id = 'file-' + name.replace(/[^a-z0-9]/gi,'_');
+  row.innerHTML = `<span class="name">${name}</span><span class="badge pending">queued</span>`;
+  $('fileList').appendChild(row);
+  return row;
+}
+function setFileStatus(row, ok, text){
+  const badge = row.querySelector('.badge');
+  badge.className = 'badge ' + (ok ? 'ok' : 'err');
+  badge.textContent = text;
+}
+
+async function gFetch(url, opts={}){
+  opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + accessToken });
+  const res = await fetch(url, opts);
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`${res.status} ${res.statusText}: ${t.slice(0,200)}`);
+  }
+  return res;
+}
+
+async function findOrCreateFolder(name){
+  const q = encodeURIComponent(`name = '${name.replace(/'/g,"\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+  const res = await gFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+  const data = await res.json();
+  if (data.files && data.files.length > 0) return data.files[0].id;
+
+  const createRes = await gFetch('https://www.googleapis.com/drive/v3/files', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder' })
+  });
+  const created = await createRes.json();
+  return created.id;
+}
+
+async function searchEmails(keyword, maxResults){
+  const q = encodeURIComponent(`subject:(${keyword}) has:attachment`);
+  const res = await gFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=${maxResults}`);
+  const data = await res.json();
+  return data.messages || [];
+}
+
+async function getMessage(id){
+  const res = await gFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`);
+  return res.json();
+}
+
+function extractAttachments(payload, out=[]){
+  if (!payload) return out;
+  if (payload.filename && payload.body && payload.body.attachmentId) {
+    out.push({ filename: payload.filename, attachmentId: payload.body.attachmentId, mimeType: payload.mimeType });
+  }
+  if (payload.parts) {
+    for (const p of payload.parts) extractAttachments(p, out);
+  }
+  return out;
+}
+
+async function getAttachmentData(msgId, attachmentId){
+  const res = await gFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${msgId}/attachments/${attachmentId}`);
+  const data = await res.json();
+  return data.data; // base64url
+}
+
+function base64UrlToBlob(base64url, mimeType){
+  const base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+}
+
+async function uploadToDrive(folderId, filename, blob){
+  const metadata = { name: filename, parents: [folderId] };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', blob);
+
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + accessToken },
+    body: form
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`${res.status} ${t.slice(0,200)}`);
+  }
+  return res.json();
+}
+
+$('runBtn').onclick = async () => {
+  $('fileList').innerHTML = '';
+  $('runBtn').disabled = true;
+  const keyword = $('keyword').value.trim() || 'statement';
+  const folderName = $('folderName').value.trim() || 'Bank Statements';
+  const maxResults = parseInt($('maxResults').value, 10) || 20;
+
+  try {
+    logReset(`Searching Gmail for subject containing "${keyword}"...`);
+    const folderId = await findOrCreateFolder(folderName);
+    log(`Drive folder ready: "${folderName}"`);
+
+    const messages = await searchEmails(keyword, maxResults);
+    log(`Found ${messages.length} matching email(s) with attachments.`);
+
+    if (messages.length === 0) {
+      log("Nothing to save.");
+      $('runBtn').disabled = false;
+      return;
+    }
+
+    let savedCount = 0;
+    for (const m of messages) {
+      const full = await getMessage(m.id);
+      const subjectHeader = (full.payload.headers || []).find(h => h.name === 'Subject');
+      const subject = subjectHeader ? subjectHeader.value : '(no subject)';
+      const attachments = extractAttachments(full.payload);
+
+      if (attachments.length === 0) continue;
+
+      for (const att of attachments) {
+        const row = addFileRow(att.filename || subject);
+        try {
+          const data = await getAttachmentData(m.id, att.attachmentId);
+          const blob = base64UrlToBlob(data, att.mimeType);
+          const uploaded = await uploadToDrive(folderId, att.filename || `${subject}.pdf`, blob);
+          setFileStatus(row, true, 'saved');
+          savedCount++;
+        } catch (e) {
+          setFileStatus(row, false, 'failed');
+          log(`Failed on "${att.filename}": ${e.message}`);
+        }
+      }
+    }
+    log(`Done. Saved ${savedCount} file(s) to "${folderName}".`);
+  } catch (e) {
+    log("Error: " + e.message);
+  } finally {
+    $('runBtn').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
